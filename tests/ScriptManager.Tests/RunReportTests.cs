@@ -384,6 +384,32 @@ public sealed class RunReportTests : IDisposable
     }
 
     [Fact]
+    public async Task SameSecondReports_ReserveEveryConcurrentFolderBeforeWriting()
+    {
+        var now = DateTimeOffset.Now;
+        var folders = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ =>
+            Task.Run(() => RunMonitor.NewReportDirectory(_paths, "demo-pc", now))));
+
+        Assert.Equal(12, folders.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.All(folders, path => Assert.True(Directory.Exists(path)));
+        Assert.Contains(folders, path => path.EndsWith("-run0011", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SameSecondReports_ExhaustionLeavesPreviousFilesIntact()
+    {
+        var now = DateTimeOffset.Now;
+        var first = RunMonitor.NewReportDirectory(_paths, "demo-pc", now);
+        var last = Directory.CreateDirectory(first + "-run9999");
+        var report = Path.Combine(last.FullName, "report.html");
+        File.WriteAllText(report, "preserve");
+
+        Assert.Throws<IOException>(() => RunMonitor.NewReportDirectory(_paths, "demo-pc", now));
+        Assert.Equal("preserve", File.ReadAllText(report));
+        Assert.Equal(2, Directory.GetDirectories(RunMonitor.ReportsRoot(_paths)).Length);
+    }
+
+    [Fact]
     public async Task Coordinator_WritesNoReport_WhenReportsAreOff()
     {
         using var runner = new MainDesktopScriptRunner(_paths, _logs, new Win32ProcessJobFactory(), new FakeCapturer());
