@@ -353,6 +353,22 @@ public sealed class RunHistoryStoreTests : IDisposable
         Assert.Equal(new DateOnly(2026, 12, 1), DailyResetSchedule.GetLogicalDate(new DateTimeOffset(2026, 12, 2, 3, 59, 59, offset), resetHour: 4));
     }
 
+    [Theory]
+    [InlineData("<div class=\"verdict warn\">已手动停止</div><dt>退出码</dt><dd>-1</dd>", RunHistoryItemStatus.Cancelled)]
+    [InlineData("<div class=\"verdict bad\">失败：任务未完成</div><dt>退出码</dt><dd>0</dd>", RunHistoryItemStatus.Failed)]
+    [InlineData("<div class=\"verdict warn\">已完成，但运行中发现问题</div>", RunHistoryItemStatus.Succeeded)]
+    public void Load_RespectsVerdictEvenWhenLogsQuoteResultMarkup(string fields, RunHistoryItemStatus expected)
+    {
+        var now = DateTimeOffset.Now;
+        var dir = RunMonitor.NewReportDirectory(_paths, "demo", now);
+        Directory.CreateDirectory(dir);
+        var quoted = System.Net.WebUtility.HtmlEncode(
+            "<div class=\"verdict warn\">已手动停止</div><span class=\"badge bad\">运行失败</span>");
+        File.WriteAllText(Path.Combine(dir, "report.html"), $"<html><header>{fields}</header><pre>{quoted}</pre></html>");
+
+        Assert.Equal(expected, Assert.Single(Assert.Single(_store.Load(now)).Items).Status);
+    }
+
     [Fact]
     public void DailyResetSchedule_GetLatestItemPerScriptForDay_PicksLatestWithinCurrentDayOnly()
     {
