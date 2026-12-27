@@ -57,7 +57,8 @@ public sealed partial class RunHistoryStoreService
             }
         }
 
-        foreach (var legacy in DiscoverLegacyReports(cutoff, knownReportPaths))
+        // The final time sort is stable. Newer same-second report numbers come first on ties.
+        foreach (var legacy in DiscoverLegacyReports(cutoff, knownReportPaths).OrderByDescending(e => e.Id, StringComparer.OrdinalIgnoreCase))
         {
             entries.Add(legacy);
         }
@@ -219,23 +220,9 @@ public sealed partial class RunHistoryStoreService
     private static RunHistoryEntry? TryParseLegacyReport(string dir, string reportPath, DateTimeOffset cutoff)
     {
         var folderName = Path.GetFileName(dir);
-        if (string.IsNullOrWhiteSpace(folderName) || folderName.Length <= 16)
+        if (!RunMonitor.TryParseReportName(folderName, out var scriptId, out var startedAt) || startedAt < cutoff)
             return null;
 
-        if (!DateTimeOffset.TryParseExact(
-                folderName[^15..],
-                "yyyyMMdd-HHmmss",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeLocal,
-                out var startedAt))
-        {
-            return null;
-        }
-
-        if (startedAt < cutoff)
-            return null;
-
-        var scriptId = folderName[..^16];
         var scriptName = scriptId;
         var endedAt = new DateTimeOffset(File.GetLastWriteTime(reportPath));
         if (endedAt < startedAt) endedAt = startedAt;

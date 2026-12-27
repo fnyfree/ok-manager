@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using ScriptManager.Core.Models;
 
@@ -90,9 +89,8 @@ public sealed partial class RunHistoryStoreService
             {
                 var name = Path.GetFileName(dir);
                 var report = Path.Combine(dir, "report.html");
-                if (name.Length <= 16 || name[^16] != '-' || protectedPaths.Contains(report)
-                    || !DateTimeOffset.TryParseExact(name[^15..], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
-                        DateTimeStyles.AssumeLocal, out var start) || start >= cutoff) continue;
+                if (protectedPaths.Contains(report) || !RunMonitor.TryParseReportName(name, out _, out var start)
+                    || start >= cutoff) continue;
                 try
                 {
                     if (File.GetAttributes(dir).HasFlag(FileAttributes.ReparsePoint) || !File.Exists(report)) continue;

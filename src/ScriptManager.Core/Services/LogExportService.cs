@@ -204,14 +204,9 @@ public static class LogExportService
     internal static DateTime ParseReportTimestamp(string dirPath)
     {
         var name = Path.GetFileName(dirPath);
-        if (name.Length > 15 &&
-            name[^16] == '-' &&
-            DateTime.TryParseExact(name[^15..], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed))
-        {
-            return parsed;
-        }
-
-        return Directory.GetLastWriteTime(dirPath);
+        return RunMonitor.TryParseReportName(name, out _, out var startedAt)
+            ? startedAt.LocalDateTime
+            : Directory.GetLastWriteTime(dirPath);
     }
 
     private static bool IsCoreLogFile(string filePath)

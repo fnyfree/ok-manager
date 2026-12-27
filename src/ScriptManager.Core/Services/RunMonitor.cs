@@ -413,9 +413,44 @@ public sealed partial class RunMonitor : IDisposable
         }
     }
 
-    /// <summary>Report folder for a run starting now: logs/reports/&lt;id&gt;-&lt;yyyyMMdd-HHmmss&gt;.</summary>
+    private static readonly object ReportFolderLock = new();
+    private const string ReportTimeFormat = "yyyyMMdd-HHmmss";
+
+    /// <summary>Reserve a fresh folder, keeping the original name for the first run in a second.</summary>
     public static string NewReportDirectory(AppPaths paths, string scriptId, DateTimeOffset startedAt)
-        => Path.Combine(ReportsRoot(paths), $"{scriptId}-{startedAt.ToLocalTime():yyyyMMdd-HHmmss}");
+    {
+        var root = ReportsRoot(paths);
+        var stamp = startedAt.ToLocalTime().ToString(ReportTimeFormat, CultureInfo.InvariantCulture);
+        var name = $"{scriptId}-{stamp}";
+        lock (ReportFolderLock)
+        {
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, name);
+            // The unsuffixed run may already have been pruned. Never fill an older gap.
+            var last = Directory.EnumerateFileSystemEntries(root, name + "-run????")
+                .Select(p => ReportOrdinal(Path.GetFileName(p))).DefaultIfEmpty().Max();
+            if (last > 0 || Path.Exists(path))
+            {
+                if (last == 9999) throw new IOException($"No free report folder for {name}.");
+                path += $"-run{last + 1:D4}";
+            }
+            Directory.CreateDirectory(path);
+            return path;
+        }
+    }
+
+    private static int ReportOrdinal(string name) =>
+        name.Length >= 8 && name.AsSpan(^8).StartsWith("-run", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(name.AsSpan(^4), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0;
+
+    internal static bool TryParseReportName(string name, out string scriptId, out DateTimeOffset startedAt)
+    {
+        if (ReportOrdinal(name) > 0) name = name[..^8];
+        scriptId = name.Length > 16 && name[^16] == '-' ? name[..^16] : "";
+        startedAt = default;
+        return scriptId.Length > 0 && DateTimeOffset.TryParseExact(name.AsSpan(^15), ReportTimeFormat,
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out startedAt);
+    }
 
     public static string ReportsRoot(AppPaths paths) => Path.Combine(paths.LogsDirectory, "reports");
 
@@ -425,7 +460,7 @@ public sealed partial class RunMonitor : IDisposable
     /// <summary>
     /// Deletes report folders, of every project, started more than <paramref name="maxAge"/> before
     /// <paramref name="now"/> (default <see cref="MaxReportAge"/>). The start time comes from the folder
-    /// name (&lt;id&gt;-yyyyMMdd-HHmmss, local time), else from the folder's last write time.
+    /// name (&lt;id&gt;-yyyyMMdd-HHmmss with optional run number, local time), else from the folder's last write time.
     /// </summary>
     public static void DeleteExpiredReports(AppPaths paths, DateTime? now = null, TimeSpan? maxAge = null)
     {
@@ -435,10 +470,8 @@ public sealed partial class RunMonitor : IDisposable
         foreach (var dir in Directory.EnumerateDirectories(root))
         {
             var name = Path.GetFileName(dir);
-            var started = name.Length > 15
-                          && DateTime.TryParseExact(name[^15..], "yyyyMMdd-HHmmss", CultureInfo.InvariantCulture,
-                              DateTimeStyles.AssumeLocal, out var parsed)
-                ? parsed
+            var started = TryParseReportName(name, out _, out var parsed)
+                ? parsed.LocalDateTime
                 : Directory.GetLastWriteTime(dir);
             if (started >= cutoff) continue;
             try { Directory.Delete(dir, recursive: true); } catch { }
@@ -450,16 +483,10 @@ public sealed partial class RunMonitor : IDisposable
     {
         var root = ReportsRoot(paths);
         if (!Directory.Exists(root)) return;
-        var prefix = scriptId + "-";
         var old = Directory.EnumerateDirectories(root)
-            .Where(d =>
-            {
-                var name = Path.GetFileName(d);
-                // <id>-yyyyMMdd-HHmmss: avoid matching another id that starts with this one.
-                return name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                       && name.Length == prefix.Length + 15;
-            })
-            .OrderByDescending(d => Path.GetFileName(d), StringComparer.Ordinal)
+            .Where(d => TryParseReportName(Path.GetFileName(d), out var id, out _)
+                        && id.Equals(scriptId, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)
             .Skip(Math.Max(1, keep));
         foreach (var dir in old)
         {
