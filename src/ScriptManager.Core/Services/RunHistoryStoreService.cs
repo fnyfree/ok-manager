@@ -267,15 +267,17 @@ public sealed partial class RunHistoryStoreService
             if (modeMatch.Success)
                 targetName = WebUtility.HtmlDecode(modeMatch.Groups[1].Value.Trim());
 
-            var codeMatch = MetaFieldRegex("退出码").Match(html);
-            if (codeMatch.Success && int.TryParse(codeMatch.Groups[1].Value.Trim(), out var parsedCode))
+            var code = MetaFieldRegex("退出码").Match(html).Groups[1].Value.Trim();
+            if (int.TryParse(code, out var parsedCode))
                 exitCode = parsedCode;
 
             issueCount = IssueArticleRegex().Matches(html).Count;
 
-            if (html.Contains("已手动停止", StringComparison.Ordinal))
+            // Only trust result fields. Titles, commands and log excerpts can mention earlier runs.
+            if (code == "—（已停止）" || html.Contains("<div class=\"verdict warn\">已手动停止</div>", StringComparison.Ordinal))
                 status = RunHistoryItemStatus.Cancelled;
-            else if (html.Contains("运行失败", StringComparison.Ordinal) || exitCode != 0)
+            else if (exitCode != 0 || html.Contains("<div class=\"verdict bad\">", StringComparison.Ordinal)
+                     || html.Contains("<span class=\"badge bad\">运行失败</span>", StringComparison.Ordinal))
                 status = RunHistoryItemStatus.Failed;
         }
         catch
